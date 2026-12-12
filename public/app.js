@@ -445,7 +445,7 @@ function sixClick(e) {
 
 /* ================= DPAR ================= */
 const TPL = [];
-(DPAR_SRC + '\n' + DPAR_EXTRA).split('\n').forEach((() => {
+DPAR_SRC.split('\n').forEach((() => {
   let cat = '', cur = null;
   return raw => {
     const l = raw.trim(); if (!l) return;
