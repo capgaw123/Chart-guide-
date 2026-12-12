@@ -57,7 +57,7 @@ async function api(path, { method = 'GET', body } = {}) {
   return { status: r.status, ok: r.ok, body: j };
 }
 
-const newData = () => ({ v: 1, phr: [], saved: [], fav: DPAR_FAV.slice(), del: [], prefs: { split: false }, defaults: null });
+const newData = () => ({ v: 1, phr: [], saved: [], drugs: [], fav: DPAR_FAV.slice(), del: [], prefs: { split: false }, defaults: null });
 function norm(d) {
   const n = newData();
   if (!d || typeof d !== 'object') return n;
@@ -65,6 +65,7 @@ function norm(d) {
     v: 1,
     phr: Array.isArray(d.phr) ? d.phr : [],
     saved: Array.isArray(d.saved) ? d.saved : [],
+    drugs: Array.isArray(d.drugs) ? d.drugs : [],
     fav: Array.isArray(d.fav) ? d.fav : n.fav,
     del: Array.isArray(d.del) ? d.del : [],
     prefs: { ...n.prefs, ...(d.prefs || {}) },
@@ -84,6 +85,7 @@ function merge(server, local) {
   return {
     v: 1, phr: join(a.phr, b.phr),
     saved: join(a.saved, b.saved).sort((x, y) => (y.at || 0) - (x.at || 0)),
+    drugs: join(a.drugs, b.drugs),
     fav: b.fav, del, prefs: { ...a.prefs, ...b.prefs }, defaults: b.defaults || a.defaults
   };
 }
@@ -274,6 +276,7 @@ function resetSix() {
     plan: new Set(d.plan || []),
     close: new Set(d.close || [SIX.close.items[0], SIX.close.items[3]]),
     dev: {},              // id → 옵션
+    devx: new Set(),      // 내가 추가한 기구·삽관 문장 중 고른 것 (ADR 없음)
     adr: {},              // 그룹 → 고른 문장 번호들(Set)
     adrMine: new Set(),   // 내가 추가한 ADR 중 켠 것
     edited: null,
@@ -285,7 +288,7 @@ function adrGroups() {
   const devs = sixDevices();
   const groups = [];
   for (const d of devs) if (d.group && !groups.includes(d.group)) groups.push(d.group);
-  return groups.length ? groups : ['none'];
+  return groups;   // 기구가 없으면 ADR 없음
 }
 function adrText(g, i) {
   const t = ADR[g][i];
@@ -304,7 +307,7 @@ function sixLines() {
   const L = [];
   const first = [S6.sleep, ...ordered('plan')].filter(Boolean);
   if (first.length) L.push(first);
-  const dv = sixDevices().map(d => d.text(S6.dev[d.id]));
+  const dv = [...sixDevices().map(d => d.text(S6.dev[d.id])), ...ordered('devx')];
   if (dv.length) L.push(dv);
   const cl = ordered('close');
   if (cl.length) L.push(cl);
@@ -316,7 +319,7 @@ function sixLines() {
 }
 /* 고른 순서가 아니라 목록 순서대로(기본 문구 → 내 문구) */
 function ordered(g) {
-  const all = [...SIX[g].items, ...myPhr(g).map(p => p.t)];
+  const all = [...(SIX[g] ? SIX[g].items : []), ...myPhr(g).map(p => p.t)];
   return all.filter(t => S6[g].has(t));
 }
 function sixText() {
@@ -345,8 +348,13 @@ function groupHtml(g) {
 function devHtml() {
   const on = sixDevices();
   return `<section class="grp">
-    <div class="gh"><h2>③ 기구 · 삽관</h2><span class="muted">고르면 문장과 ADR이 자동으로 들어갑니다</span></div>
+    <div class="gh"><h2>③ 기구 · 삽관</h2><span class="muted">고르면 문장과 ADR이 자동으로 들어갑니다</span>
+      <button class="btn sm ghost" data-act="edit">${S6.editMode ? '편집 끝' : '+ 내 멘트'}</button></div>
     <div class="chips">${DEVICES.map(d => chip(d.label, !!S6.dev[d.id], `data-act="dev" data-id="${d.id}"`, 'dev')).join('')}</div>
+    ${myPhr('devx').length ? `<div class="chips" style="margin-top:8px">${myPhr('devx').map(p => S6.editMode
+      ? `<button class="chip mine" data-act="delphr" data-id="${esc(p.id)}">${esc(p.t)}<span class="x">✕</span></button>`
+      : chip(p.t, S6.devx.has(p.t), `data-act="pick" data-g="devx" data-t="${esc(p.t)}"`, 'mine')).join('')}</div>` : ''}
+    ${S6.editMode ? `<div class="add"><input type="text" placeholder="기구·삽관에 넣을 내 멘트 (예: Rt. D-J stent 유지 중임.) — ADR은 자동으로 붙지 않습니다" data-addfor="devx"><button class="btn sm" data-act="addphr" data-g="devx">추가</button></div>` : ''}
     ${on.length ? `<div class="devopts">${on.filter(d => d.opts.length).map(d => `<div class="devopt"><b>${esc(d.label)}</b>
       ${d.opts.map(([k, vals]) => vals.map(v => chip(v === '' ? (k === 'cbi' ? 'CBI 없음' : '양상 생략') : v, S6.dev[d.id][k] === v,
         `data-act="devopt" data-id="${d.id}" data-k="${k}" data-v="${esc(v)}"`, 'mini')).join('')).join('<span class="sep"></span>')}
@@ -358,6 +366,7 @@ function adrHtml() {
   return `<section class="grp">
     <div class="gh"><h2>⑤ ADR (마지막 줄 · 자동)</h2><button class="btn sm ghost" data-act="edit">${S6.editMode ? '편집 끝' : '+ 내 ADR'}</button></div>
     <div class="adrrow">
+      ${adrGroups().length ? '' : '<span class="muted">기구를 고르면 ADR 문장이 자동으로 들어갑니다. 기구가 없으면 ADR은 적지 않습니다.</span>'}
       ${adrGroups().map(g => `<div class="lab">${esc(ADR_LABEL[g])}</div><div class="chips">${ADR[g].map((t, i) =>
         chip(adrText(g, i), adrSel(g).has(i), `data-act="adr" data-g="${g}" data-i="${i}"`)).join('')}</div>`).join('')}
       ${mine.length ? `<div class="lab">내 ADR</div><div class="chips">${mine.map(p => S6.editMode
@@ -436,7 +445,7 @@ function sixClick(e) {
 
 /* ================= DPAR ================= */
 const TPL = [];
-DPAR_SRC.split('\n').forEach((() => {
+(DPAR_SRC + '\n' + DPAR_EXTRA).split('\n').forEach((() => {
   let cat = '', cur = null;
   return raw => {
     const l = raw.trim(); if (!l) return;
@@ -451,18 +460,16 @@ let DP = { i: Math.max(0, TPL.findIndex(t => t.name === DPAR_FAV[0])), q: '', se
 function dsel(i) {
   if (!DP.sel[i]) {
     const t = TPL[i];
-    DP.sel[i] = { D: new Set([0]), P: new Set([0]), A: new Set(t.A.map((a, j) => a.off ? -1 : j).filter(j => j >= 0)), R: new Set([0]), fill: [], drug: null };
+    DP.sel[i] = { D: new Set([0]), P: new Set([0]), A: new Set(t.A.map((a, j) => a.off ? -1 : j).filter(j => j >= 0)), R: new Set([0]), fill: [], codes: [] };
   }
   return DP.sel[i];
 }
 function dparOut(i) {
   const t = TPL[i], s = dsel(i);
   const pick = k => [...s[k]].sort((a, b) => a - b).map(j => t[k][j] && t[k][j].t).filter(Boolean);
-  const A = pick('A');
-  const drug = s.drug && DRUGS.find(d => d[0] === s.drug);
-  if (drug) A.push(drug[1]);
-  let o = { D: 'D: ' + pick('D').join(' '), P: ['P: ' + pick('P').join(' '), ...A].join('\n'), R: 'R: ' + pick('R').join(' ') };
-  if (drug) for (const k in o) o[k] = o[k].replace(/\(\s*\)\s*약물/g, drug[0] + ' 약물');
+  let o = { D: 'D: ' + pick('D').join(' '), P: ['P: ' + pick('P').join(' '), ...pick('A')].join('\n'), R: 'R: ' + pick('R').join(' ') };
+  // 약물 코드: "(  ) 약물" 빈칸에 코드만 들어감 (상품명은 넣지 않음)
+  if (s.codes.length) for (const k in o) o[k] = o[k].replace(/\(\s*\)\s*약물/g, s.codes.join(', ') + ' 약물');
   // 빈칸 채우기: D → P → R 순서로 (  ) 를 차례대로 바꿈
   let n = 0;
   for (const k of ['D', 'P', 'R']) o[k] = o[k].replace(BLANK, m => { const v = (s.fill[n++] || '').trim(); return v || m; });
@@ -485,7 +492,7 @@ function renderDpar() {
   const o = dparOut(DP.i), nb = dparBlankCount(DP.i), left = countBlanks(o.D + o.P + o.R);
   const blk = (k, label) => `<div class="blk"><h3><span class="tag">${k}</span>${label}</h3>
     ${t[k].map((x, j) => `<label class="opt"><input type="checkbox" data-k="${k}" data-j="${j}" ${s[k].has(j) ? 'checked' : ''}><span>${esc(x.t)}</span></label>`).join('')}
-    ${k === 'A' && s.drug ? `<div class="opt extra">＋ ${esc(DRUGS.find(d => d[0] === s.drug)[1])}</div>` : ''}</div>`;
+</div>`;
   $('#view').innerHTML = `
   <div class="favs"><h2>자주 쓰는 DPAR — 눌러서 바로 열기 (★로 추가·빼기)</h2>
     <div class="chips">${fav.map(i => chip(TPL[i].name, i === DP.i, `data-fav="${i}"`)).join('') || '<span class="muted">아직 없음</span>'}</div></div>
@@ -493,8 +500,7 @@ function renderDpar() {
     <nav class="tlist"><input type="search" id="dq" placeholder="검색 (예: 낙상, PCN)" value="${esc(DP.q)}"><div id="tl">${list || '<p class="muted" style="padding:0 12px">없음</p>'}</div></nav>
     <div id="dsel">
       <div class="title"><h1>${esc(t.name)}</h1><button class="star${DATA.fav.includes(t.name) ? ' on' : ''}" id="star" title="자주 쓰는 DPAR">★</button><span class="muted">${esc(t.cat)}</span></div>
-      ${isDrugTpl(t) ? `<div class="blk"><h3>약물 종류</h3><div class="chips">${DRUGS.map(d => chip(d[0], s.drug === d[0], `data-drug="${esc(d[0])}"`, 'mini')).join('')}</div>
-        <p class="muted" style="margin:6px 0 0">고르면 D의 "(  ) 약물"에 이름이 들어가고, A에 주의사항이 한 줄 붙습니다.</p></div>` : ''}
+      ${isDrugTpl(t) ? drugHtml(s) : ''}
       ${blk('D', '자료')}${blk('P', '목표')}${blk('A', '중재 — P 칸에 함께 들어감')}${blk('R', '결과')}
     </div>
     <aside class="dout">
@@ -525,8 +531,21 @@ function renderDpar() {
     s.fill = []; keepScroll(renderDpar);
   };
   $('#dsel').onclick = e => {
-    const b = e.target.closest('[data-drug]'); if (!b) return;
-    s.drug = s.drug === b.dataset.drug ? null : b.dataset.drug; s.fill = []; keepScroll(renderDpar);
+    const b = e.target.closest('[data-drug],[data-dact]'); if (!b) return;
+    if (b.dataset.drug != null) {
+      const c = b.dataset.drug;
+      if (DP.drugEdit) { const x = DATA.drugs.find(d => d.code === c); if (x) removeById('drugs', x.id); s.codes = s.codes.filter(v => v !== c); }
+      else s.codes = s.codes.includes(c) ? s.codes.filter(v => v !== c) : [...s.codes, c];
+    } else if (b.dataset.dact === 'add') return addDrug(s);
+    else if (b.dataset.dact === 'edit') DP.drugEdit = !DP.drugEdit;
+    else if (b.dataset.dact === 'clear') s.codes = [];
+    s.fill = []; keepScroll(renderDpar);
+  };
+  $('#dsel').onkeydown = e => { if (e.key === 'Enter' && (e.target.id === 'dCode' || e.target.id === 'dName')) { e.preventDefault(); addDrug(s); } };
+  const dc = $('#dCode');
+  if (dc) dc.oninput = () => {
+    const q = dc.value.trim().toLowerCase();
+    document.querySelectorAll('[data-drug]').forEach(b => { b.hidden = q && !b.textContent.toLowerCase().includes(q); });
   };
   $('.dout').oninput = e => {
     const f = e.target.dataset.fill; if (f == null) return;
@@ -539,7 +558,37 @@ function renderDpar() {
     copy(dparOut(DP.i)[b.dataset.copy], b.dataset.copy + ' 칸을 복사했습니다');
   };
   $('#copyAll').onclick = () => { const x = dparOut(DP.i); copy([x.D, x.P, x.R].join('\n')); };
-  $('#saveD').onclick = () => { const x = dparOut(DP.i); saveDialog([x.D, x.P, x.R].join('\n'), 'DPAR · ' + t.name + (s.drug ? ' · ' + s.drug : ''), 'dpar'); };
+  $('#saveD').onclick = () => { const x = dparOut(DP.i); saveDialog([x.D, x.P, x.R].join('\n'), 'DPAR · ' + t.name + (s.codes.length ? ' · ' + s.codes.join(', ') : ''), 'dpar'); };
+}
+/* 약물 코드: 직접 입력 → 차팅에는 코드만, 코드+상품명은 사번에 기억 */
+function drugHtml(s) {
+  const list = DATA.drugs.slice().sort((a, b) => (b.used || b.at || 0) - (a.used || a.at || 0));
+  return `<div class="blk"><h3>약물 코드 <span class="muted" style="font-weight:400">차팅에는 코드만 들어가고, 코드+상품명은 내 계정에 기억됩니다</span></h3>
+    <div class="row">
+      <input type="text" id="dCode" placeholder="약물 코드" style="width:150px" autocomplete="off">
+      <input type="text" id="dName" placeholder="상품명 (기억용, 선택)" style="flex:1" autocomplete="off">
+      <button class="btn pri sm" data-dact="add">넣기</button>
+    </div>
+    ${s.codes.length ? `<div class="row" style="margin-top:8px"><span class="muted">이번 차팅:</span> <b>${esc(s.codes.join(', '))}</b><button class="btn sm ghost" data-dact="clear">비우기</button></div>` : ''}
+    ${list.length ? `<div class="row" style="margin-top:8px"><span class="muted">기억한 약물 — 눌러서 넣기</span><span class="spacer"></span>
+        <button class="btn sm ghost" data-dact="edit">${DP.drugEdit ? '편집 끝' : '편집'}</button></div>
+      <div class="chips" style="margin-top:4px">${list.map(d => DP.drugEdit
+        ? `<button class="chip mini mine" data-drug="${esc(d.code)}">${esc(d.code)}${d.name ? ' · ' + esc(d.name) : ''}<span class="x">✕</span></button>`
+        : chip(d.code + (d.name ? ' · ' + d.name : ''), s.codes.includes(d.code), `data-drug="${esc(d.code)}"`, 'mini')).join('')}</div>`
+      : '<p class="muted" style="margin:6px 0 0">처음 넣은 약물 코드부터 여기에 쌓입니다.</p>'}
+  </div>`;
+}
+function addDrug(s) {
+  const code = $('#dCode').value.trim(), name = $('#dName').value.trim();
+  if (!code) { $('#dCode').focus(); return; }
+  const old = DATA.drugs.find(d => d.code.toLowerCase() === code.toLowerCase());
+  if (old) { old.used = Date.now(); old.at = Date.now(); if (name) old.name = name; }
+  else DATA.drugs.push({ id: uid(), code, name, at: Date.now(), used: Date.now() });
+  touch();
+  const c = old ? old.code : code;
+  if (!s.codes.includes(c)) s.codes.push(c);
+  s.fill = []; DP.drugEdit = false; keepScroll(renderDpar);
+  $('#dCode').focus();
 }
 function keepScroll(fn) { const y = window.scrollY; fn(); window.scrollTo(0, y); }
 
