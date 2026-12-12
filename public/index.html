@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>병동 차팅 도우미</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <h1>병동 차팅 도우미</h1>
+  <nav class="tabs" id="tabs" hidden>
+    <button data-t="six">6시 차팅</button>
+    <button data-t="dpar">DPAR</button>
+    <button data-t="saved">저장한 차팅</button>
+  </nav>
+  <div class="who" id="who" hidden>
+    <span class="sync" id="sync"></span>
+    <span class="emp" id="emp"></span>
+    <button class="btn sm onteal" id="menuBtn">계정</button>
+  </div>
+</header>
+<main id="view"></main>
+<div class="modal" id="modal"><div class="dlg" id="dlg"></div></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="dpar.js"></script>
+<script src="phrases.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
